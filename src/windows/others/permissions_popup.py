@@ -7,7 +7,7 @@ from tkinter import messagebox
 from tkinter.ttk import Button, Checkbutton, Frame, Label
 from windows.popup import Popup
 
-APP_VERSION = "v1.0.9"
+APP_VERSION = "v1.1.0"
 
 
 def close_system_settings():
@@ -75,9 +75,9 @@ class PermissionsPopup(Popup):
             or getattr(main_app, "macos_post_permission_missing_at_launch", False)
         )
 
-        Label(self, text=title, font=("Helvetica Neue", 15, "bold")).pack(pady=(16, 4))
+        Label(self, text=title, font=("Helvetica Neue", 15, "bold")).pack(pady=(14, 2))
         sub = "To record and play back mouse & keyboard actions, macOS requires two permissions for Lyrro's Macro Recorder." if startup else "Check the macOS permissions needed for recording and playback."
-        Label(self, text=sub, font=("Helvetica Neue", 11), foreground="#b0b0b0", wraplength=540, justify="center").pack(pady=(0, 14))
+        Label(self, text=sub, font=("Helvetica Neue", 11), foreground="#b0b0b0", wraplength=540, justify="center").pack(pady=(0, 10))
 
         card = Frame(self)
         card.pack(fill="x", padx=28, pady=2)
@@ -99,20 +99,30 @@ class PermissionsPopup(Popup):
         Button(card, text="Open Settings", width=16, command=lambda: self._open_settings("Privacy_PostEvent")).grid(row=2, column=1, rowspan=2, sticky="e", padx=(16, 0), pady=4)
         Label(card, text=self._post_permission_help(), font=("Helvetica Neue", 10), foreground="#9e9e9e", wraplength=375, justify="left").grid(row=3, column=0, sticky="w", pady=(2, 10))
 
-        Label(self, text="After both permissions show Granted, System Settings closes. Click Restart to Apply if the permission changed after launch.", font=("Helvetica Neue", 10), foreground="#8e8e8e", wraplength=540, justify="center").pack(pady=(6, 6))
+        Label(self, text="After both permissions show Granted, System Settings closes. Click Restart to Apply if the permission changed after launch.", font=("Helvetica Neue", 10), foreground="#8e8e8e", wraplength=540, justify="center").pack(pady=(4, 4))
 
         if startup:
             self.skip_var = BooleanVar(value=main_app.settings.settings_dict.get("Others", {}).get("Skip_perm_prompt", False))
-            Checkbutton(self, text="Don't show this prompt on startup again", variable=self.skip_var, command=self._save_skip).pack(pady=(2, 6))
+            Checkbutton(self, text="Don't show this prompt on startup again", variable=self.skip_var, command=self._save_skip).pack(pady=(2, 4))
 
-        Label(self, text=f"Lyrro's Macro Recorder  \u2022  {APP_VERSION}", font=("Helvetica Neue", 10), foreground="#6e6e6e").pack(side="bottom", pady=(0, 8))
         btns = Frame(self)
-        btns.pack(side="bottom", pady=(6, 8))
-        Button(btns, text="Re-check Status", width=15, command=self._recheck).pack(side="left", padx=6)
-        Button(btns, text="Show App in Finder", width=18, command=self._show_app_in_finder).pack(side="left", padx=6)
-        self.restart_btn = Button(btns, text="Restart to Apply", width=16, command=self._restart_app)
-        self.restart_btn.pack(side="left", padx=6)
-        Button(btns, text="Continue" if startup else "Done", width=12, command=self._close).pack(side="left", padx=6)
+        btns.pack(fill="x", padx=24, pady=(8, 4))
+        for column in range(4):
+            # four equal, uniform columns: every button gets the same width and
+            # nothing is pushed off the right edge
+            btns.columnconfigure(column, weight=1, uniform="permission_actions")
+        Button(btns, text="Re-check Status", command=self._recheck).grid(row=0, column=0, sticky="ew", padx=3)
+        Button(btns, text="Show App in Finder", command=self._show_app_in_finder).grid(row=0, column=1, sticky="ew", padx=3)
+        self.restart_btn = Button(btns, text="Restart to Apply", command=self._restart_app)
+        self.restart_btn.grid(row=0, column=2, sticky="ew", padx=3)
+        Button(btns, text="Continue" if startup else "Done", command=self._close).grid(row=0, column=3, sticky="ew", padx=3)
+
+        Label(self, text=f"Lyrro's Macro Recorder  \u2022  {APP_VERSION}", font=("Helvetica Neue", 10), foreground="#6e6e6e").pack(pady=(0, 8))
+
+        # fit the window to its content instead of a fixed height, which used to
+        # leave a large empty band between the text and the buttons
+        self.update_idletasks()
+        self.geometry("%dx%d" % (max(635, self.winfo_reqwidth()), self.winfo_reqheight() + 4))
 
         self._refresh()
         self._schedule_poll()
@@ -263,7 +273,7 @@ class PermissionsPopup(Popup):
 
     def _save_skip(self):
         self.main_app.settings.settings_dict.setdefault("Others", {})["Skip_perm_prompt"] = bool(self.skip_var.get())
-        self.main_app.settings.save_settings()
+        self.main_app.settings.update_settings()
 
     def _refresh(self):
         im_ok, post_ok = check_macos_permissions()

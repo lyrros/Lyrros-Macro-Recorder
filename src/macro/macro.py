@@ -43,6 +43,10 @@ class Macro:
         self.time = time()
         self.record_started_at = None
         self.event_delta_time=0
+        # Written by the listener/playback threads, applied to the status
+        # bar by MainApp._pump_status_line on the UI thread. Never
+        # configure Tk from here.
+        self._status_line = None
 
         self.keyboard_listener = keyboard.Listener(
                 on_press=self.__on_press, on_release=self.__on_release
@@ -340,13 +344,14 @@ class Macro:
         now = time()
 
         while self.playback and (is_infinite or repeat_count < repeat_times):
+            next_at = time()
             for events in range(len(self.macro_events["events"])):
                 if not self.playback:
                     self.unPressEverything(keyToUnpress)
                     return
                 elapsed_time = int(time() - now)
-                self.main_app.status_text.configure(
-                    text=f"Repeat: {repeat_count + 1}/{repeat_times}, Time elapsed: {elapsed_time}s")
+                self._status_line = (
+                    f"Repeat: {repeat_count + 1}/{repeat_times}, Time elapsed: {elapsed_time}s")
 
                 timeSleep = (
                         self.macro_events["events"][events]["timestamp"]
@@ -354,7 +359,17 @@ class Macro:
                 )
                 if timeSleep < 0:
                     timeSleep = abs(timeSleep)
-                if self._playback_cancel.wait(timeSleep) or not self.playback:
+                # Absolute schedule: every event used to pay for its own
+                # Tk status update before this wait began, so the overhead
+                # piled up into visible stutter. Adding the delta to a
+                # running target clock keeps the pace of the recording.
+                next_at += timeSleep
+                remaining = next_at - time()
+                if remaining > 0:
+                    if self._playback_cancel.wait(remaining) or not self.playback:
+                        self.unPressEverything(keyToUnpress)
+                        return
+                elif not self.playback:
                     self.unPressEverything(keyToUnpress)
                     return
                 event_type = self.macro_events["events"][events]["type"]
@@ -465,7 +480,7 @@ class Macro:
             {"type": "cursorMove", "x": x, "y": y}
         )
         if self.showEventsOnStatusBar:
-            self.main_app.status_text.configure(text=f"cursorMove {int(x)} {int(y)}")
+            self._status_line = f"cursorMove {int(x)} {int(y)}"
 
     def __on_click(self, x, y, button, pressed):
         self.__get_event_delta_time()
@@ -485,7 +500,7 @@ class Macro:
             }
         )
         if self.showEventsOnStatusBar:
-            self.main_app.status_text.configure(text=f"{button_event} {int(x)} {int(y)} {pressed}")
+            self._status_line = f"{button_event} {int(x)} {int(y)} {pressed}"
 
     def __on_scroll(self, x, y, dx, dy):
         self.__get_event_delta_time()
@@ -493,7 +508,7 @@ class Macro:
             {"type": "scrollEvent", "dx": dx, "dy": dy}
         )
         if self.showEventsOnStatusBar:
-            self.main_app.status_text.configure(text=f"scrollEvent {int(dx)} {int(dy)}")
+            self._status_line = f"scrollEvent {int(dx)} {int(dy)}"
 
     def _is_hotkey_key(self, key_pressed):
         """True for keys bound to a macro hotkey, which must stay out of the recording."""
@@ -528,7 +543,7 @@ class Macro:
                 }
             )
         if self.showEventsOnStatusBar:
-            self.main_app.status_text.configure(text=f"Key: {_fmt_key(keyPressed)} pressed")
+            self._status_line = f"Key: {_fmt_key(keyPressed)} pressed"
 
     def __on_release(self, key):
         self.__get_event_delta_time()
@@ -544,4 +559,4 @@ class Macro:
                 }
             )
         if self.showEventsOnStatusBar:
-            self.main_app.status_text.configure(text=f"Key: {_fmt_key(keyPressed)} released")
+            self._status_line = f"Key: {_fmt_key(keyPressed)} released"

@@ -26,11 +26,68 @@ from windows.others.new_ver_avalaible import NewVerAvailable
 from windows.window import Window
 
 
+def install_button_cursors(root):
+    """Keep the pointing-hand pointer on buttons.
+
+    macOS resets the cursor to the arrow when a button is clicked and Tk only
+    re-applies it on <Enter>, so the hand used to vanish until the pointer left
+    the button and came back. Re-assert it on press, release and motion, and
+    once more just after (AppKit can reset it after our binding returns), using
+    NSCursor when available so the change is visible immediately.
+    """
+    try:
+        from AppKit import NSCursor
+    except Exception:
+        NSCursor = None
+
+    def _apply_hand(widget):
+        try:
+            if str(widget.cget("cursor")) != "pointinghand":
+                widget.configure(cursor="pointinghand")
+        except Exception:
+            pass
+        if NSCursor is not None:
+            try:
+                NSCursor.pointingHandCursor().set()
+            except Exception:
+                pass
+
+    def _apply_arrow(widget):
+        try:
+            widget.configure(cursor="")
+        except Exception:
+            pass
+        if NSCursor is not None:
+            try:
+                NSCursor.arrowCursor().set()
+            except Exception:
+                pass
+
+    def _hand(event):
+        _apply_hand(event.widget)
+        try:
+            event.widget.after(30, lambda w=event.widget: _apply_hand(w))
+        except Exception:
+            pass
+
+    def _plain(event):
+        _apply_arrow(event.widget)
+
+    for cls_name in ("TButton", "Button", "TCheckbutton", "Checkbutton"):
+        for sequence in ("<Enter>", "<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+            root.bind_class(cls_name, sequence, _hand, add="+")
+        root.bind_class(cls_name, "<Leave>", _plain, add="+")
+
+
 class MainApp(Window):
     def __init__(self):
         super().__init__("Lyrro's Macro Recorder", 700, 490)
         self.resizable(True, True)
         self.settings = UserSettings(self)
+        # Spinboxes in the loop/schedule dialogs validate through this Tcl
+        # command; it was referenced but never registered, so those dialogs
+        # raised AttributeError before they could open.
+        self.validate_cmd = self.register(self._validate_digits)
         self._permissions_popup_open = False
         self._permissions_popup_pending = False
         self.macos_im_permission_missing_at_launch = False
@@ -94,7 +151,7 @@ class MainApp(Window):
         bottom_bar.pack(side=BOTTOM, fill=X)
         self.status_text = Label(bottom_bar, text="Ready", relief="flat", anchor=W, padding=(10, 4), font=("Helvetica Neue", 11), foreground="#b0b0b0")
         self.status_text.pack(side=LEFT, fill=X, expand=True)
-        ver_lbl = Label(bottom_bar, text="v1.0.9", relief="flat", anchor="e", padding=(10, 4), font=("Helvetica Neue", 11, "bold"), foreground="#8e8e8e", cursor="pointinghand")
+        ver_lbl = Label(bottom_bar, text="v1.1.0", relief="flat", anchor="e", padding=(10, 4), font=("Helvetica Neue", 11, "bold"), foreground="#8e8e8e", cursor="pointinghand")
         ver_lbl.pack(side=RIGHT)
 
         self.playImg = PhotoImage(file=resource_path(path.join("assets", "button", "play.png")))
@@ -174,6 +231,19 @@ class MainApp(Window):
         self.recordBtn = FramedIconBtn(self.center_frame, self.recordImg, "Record", command=self.macro.start_record, state="normal")
         self.recordBtn.pack(side=LEFT, padx=24)
 
+        # Recording filters used to live two dialogs deep in Settings. They are
+        # the first thing you want to reach when a recording picks up too much.
+        record_filters = Frame(self)
+        record_filters.pack(pady=(4, 0))
+        Label(record_filters, text="Record:", font=("Helvetica Neue", 11), foreground="#9e9e9e").pack(side=LEFT, padx=(0, 4))
+        for label_text, var, key in (
+            ("Mouse moves", self.menu.mouseMove, "Mouse_Move"),
+            ("Mouse clicks", self.menu.mouseClick, "Mouse_Click"),
+            ("Keyboard", self.menu.keyboardInput, "Keyboard"),
+        ):
+            Checkbutton(record_filters, text=label_text, variable=var, onvalue=True, offvalue=False,
+                        command=lambda k=key: self.settings.change_settings("Recordings", k)).pack(side=LEFT, padx=4)
+
         record_management = RecordFileManagement(self, self.menu)
         self.bind("<Control-Shift-S>", record_management.save_macro_as)
 
@@ -191,6 +261,38 @@ class MainApp(Window):
         Button(step_toolbar, text="+ Add", width=5, command=self._add_step_popup).pack(side=LEFT, padx=2)
         Button(step_toolbar, text="Trim Moves", width=10, command=self._trim_cursor_moves).pack(side=LEFT, padx=2)
         Button(step_toolbar, text="Delete Step", width=10, command=self._delete_selected_step).pack(side=LEFT, padx=2)
+
+        hk = self.settings.settings_dict["Hotkeys"]
+        fmt = lambda k: "+".join(self._fmt_key(x) for x in k)
+
+        from windows.options.playback.speed import Speed
+        from windows.options.playback.delay import Delay
+        from windows.options.settings.hotkeys import Hotkeys
+        from windows.options.settings.settings_popup import SettingsPopup
+        # Imported normally, not through __import__: PyInstaller cannot see a
+        # module named inside a string, so Rec Delay was missing from the .app.
+        from windows.options.recording.start_delay import StartDelay
+        from windows.help.about import About
+
+        # Built before the list on purpose: the list expands into whatever room
+        # is left, so rows packed after it were squeezed and the file row was
+        # drawn across the options row. Packed bottom-most first, so the visual
+        # order under the list is hotkey map -> file row -> options row -> status.
+        bar1 = Frame(self)
+        bar1.pack(side="bottom", pady=(2, 4))
+        for lbl, fn in [("Speed", lambda: Speed(self, self)), ("Loop Delay", lambda: Delay(self, self)), ("Rec Delay", lambda: StartDelay(self, self)), ("Hotkeys", lambda: Hotkeys(self, self)), ("Settings", lambda: SettingsPopup(self, self))]:
+            Button(bar1, text=lbl, width=10, command=fn).pack(side=LEFT, padx=4)
+
+        bar2 = Frame(self)
+        bar2.pack(side="bottom", pady=(4, 2))
+        for lbl, fn in [("Load", record_management.load_macro), ("Save", record_management.save_macro), ("Save As", record_management.save_macro_as), ("About", lambda: About(self, self, self.version.version, self.version.update))]:
+            Button(bar2, text=lbl, width=10, command=fn).pack(side=LEFT, padx=4)
+
+        self.hk_map = Frame(self)
+        self.hk_map.pack(side="bottom", pady=(4, 6))
+        self.update_hotkey_map(hk)
+
+        install_button_cursors(self)
 
         list_border = TkFrame(self, bg="#3c3c3c", padx=1, pady=1)
         list_border.pack(expand=True, fill=BOTH, padx=14, pady=4)
@@ -213,30 +315,6 @@ class MainApp(Window):
         sb.bind("<Configure>", lambda e: _upd_sb(*self.action_list.yview()))
         sb.bind("<B1-Motion>", lambda e: self.action_list.yview_moveto(max(0.0, min(1.0, e.y / max(1, sb.winfo_height())))))
         sb.bind("<Button-1>", lambda e: self.action_list.yview_moveto(max(0.0, min(1.0, e.y / max(1, sb.winfo_height())))))
-
-        hk = self.settings.settings_dict["Hotkeys"]
-        fmt = lambda k: "+".join(self._fmt_key(x) for x in k)
-        self.hk_lbl = Label(self, text=f"Start Rec: {fmt(hk['Record_Start'])}  |  Stop Rec: {fmt(hk['Record_Stop'])}  |  Play: {fmt(hk['Playback_Start'])}  |  Stop: {fmt(hk['Playback_Stop'])}", font=("Helvetica Neue", 12))
-        self.hk_lbl.pack(side="bottom", pady=4)
-
-        from windows.options.playback.speed import Speed
-        from windows.options.playback.delay import Delay
-        from windows.options.settings.hotkeys import Hotkeys
-        from windows.options.settings.settings_popup import SettingsPopup
-        from windows.help.about import About
-        bar1 = Frame(self)
-        bar1.pack(side="bottom", pady=(2, 4))
-        for lbl, fn in [("Speed", lambda: Speed(self, self)), ("Loop Delay", lambda: Delay(self, self)), ("Rec Delay", lambda: __import__("windows.options.recording.start_delay", fromlist=["StartDelay"]).StartDelay(self, self)), ("Hotkeys", lambda: Hotkeys(self, self)), ("Settings", lambda: SettingsPopup(self, self))]:
-            Button(bar1, text=lbl, width=10, command=fn).pack(side=LEFT, padx=4)
-
-        for cls_name in ("TButton", "Button", "TCheckbutton", "Checkbutton"):
-            self.bind_class(cls_name, "<Enter>", lambda e: e.widget.configure(cursor="pointinghand"), add="+")
-            self.bind_class(cls_name, "<Leave>", lambda e: e.widget.configure(cursor=""), add="+")
-
-        bar2 = Frame(self)
-        bar2.pack(side="bottom", pady=(4, 2))
-        for lbl, fn in [("Load", record_management.load_macro), ("Save", record_management.save_macro), ("Save As", record_management.save_macro_as), ("About", lambda: About(self, self, self.version.version, self.version.update))]:
-            Button(bar2, text=lbl, width=10, command=fn).pack(side=LEFT, padx=4)
 
         if self.settings.settings_dict["Others"]["Check_update"]:
             if self.version.new_version != "" and self.version.version != self.version.new_version:
@@ -351,7 +429,7 @@ class MainApp(Window):
             self.focus_set()
         if save:
             self.settings.settings_dict["Playback"]["Repeat"]["Infinite"] = inf
-            self.settings.save_settings()
+            self.settings.update_settings()
 
     def _apply_inline_repeat(self):
         try:
@@ -360,7 +438,7 @@ class MainApp(Window):
             rep = self.settings.settings_dict["Playback"]["Repeat"]
             rep["Infinite"] = self.inf_var.get()
             rep["Times"] = val
-            self.settings.save_settings()
+            self.settings.update_settings()
             self.status_text.configure(text=f"Loops set to {'∞' if rep['Infinite'] else val}")
         except ValueError:
             pass
@@ -368,11 +446,6 @@ class MainApp(Window):
     def _clear_macro(self):
         if self.macro.record or self.macro.playback:
             return
-        if self.macro.macro_events.get("events"):
-            from tkinter import messagebox
-            title = self.text_content.get("global", {}).get("confirm", "Confirm")
-            if not messagebox.askyesno(title, "Clear this recording? This cannot be undone.", parent=self):
-                return
         if self.macro.macro_events.get("events"):
             from tkinter import messagebox
             title = self.text_content.get("global", {}).get("confirm", "Confirm")
@@ -438,6 +511,12 @@ class MainApp(Window):
             self._last_ev_sig = None
             self.playBtn.configure(state=NORMAL if evs else DISABLED, command=self.macro.start_playback)
 
+    @staticmethod
+    def _validate_digits(action, value):
+        """Allow digits only while typing a loop count; empty is allowed so the
+        field can be cleared."""
+        return value == "" or value.isdigit()
+
     def _refresh_coords(self):
         try:
             x, y = self.winfo_pointerx(), self.winfo_pointery()
@@ -452,6 +531,32 @@ class MainApp(Window):
     @staticmethod
     def _fmt_key(k):
         return format_key_name(k)
+
+    def _hotkey_text(self, keys):
+        if not keys:
+            return "None"
+        return " + ".join(self._fmt_key(k) for k in keys)
+
+    def update_hotkey_map(self, hk=None):
+        """Redraw the hotkey legend under the list (muted label, bold key)."""
+        bar = getattr(self, "hk_map", None)
+        if bar is None:
+            return
+        if hk is None:
+            hk = self.settings.settings_dict["Hotkeys"]
+        for child in bar.winfo_children():
+            child.destroy()
+        entries = [("Start Rec", "Record_Start"), ("Stop Rec", "Record_Stop"),
+                   ("Play", "Playback_Start"), ("Stop", "Playback_Stop")]
+        for i, (name, key) in enumerate(entries):
+            if i:
+                Label(bar, text="\u2022", font=("Helvetica Neue", 12),
+                      foreground="#5a5a5a").pack(side=LEFT, padx=8)
+            Label(bar, text=name, font=("Helvetica Neue", 11),
+                  foreground="#9e9e9e").pack(side=LEFT, padx=(0, 6))
+            Label(bar, text=self._hotkey_text(hk.get(key)),
+                  font=("Helvetica Neue", 12, "bold"),
+                  foreground="#e0e0e0").pack(side=LEFT)
 
     def _refresh_dashboard(self):
         if getattr(self, "_open_requested", False):
@@ -472,7 +577,13 @@ class MainApp(Window):
             self.file_lbl.config(text=f"Loaded: {f}")
         evs = self.macro.macro_events.get("events", [])
         sig = (len(evs), str(evs[-1]) if evs else "")
-        if sig != self._last_ev_sig:
+        # Redrawing every row costs more as the list grows (5 ms at 738
+        # rows, 12 ms at 1500) and each redraw holds the UI thread the
+        # recorder and playback engine must queue behind. While recording,
+        # refresh a few times a second; everything else stays immediate.
+        rebuild_now = (time() - getattr(self, "_last_list_rebuild", 0.0)) > 0.4
+        if sig != self._last_ev_sig and (rebuild_now or not self.macro.record):
+            self._last_list_rebuild = time()
             self._last_ev_sig = sig
             self.steps_lbl.config(text=f"Recorded Actions ({len(evs)} steps):")
             self.action_list.delete(0, END)
@@ -518,7 +629,8 @@ class MainApp(Window):
                     self._menubar_log("playback ended")
                 self._playback_started = None
             mbs = getattr(self, "menu_bar_status", None)
-            if not mbs:
+            if not mbs and not getattr(self, "_mbs_missing_logged", False):
+                self._mbs_missing_logged = True
                 self._menubar_log("menu_bar_status is None")
             if mbs:
                 rec_started = getattr(self.macro, "record_started_at", None)
@@ -530,8 +642,26 @@ class MainApp(Window):
         except Exception:
             import traceback
             self._menubar_log("menubar block error:\n" + traceback.format_exc())
+        self._pump_status_line()
         self.after(120, self._refresh_dashboard)
 
+
+    def _pump_status_line(self):
+        """Apply the latest status text on the UI thread.
+
+        macro.py used to call status_text.configure() from the mouse
+        listener thread and from the playback thread for every single
+        event, so each mouse move queued a Tk round trip and both
+        recording and replay stuttered. Those threads now store a plain
+        string; this applies it at the dashboard rate instead.
+        """
+        try:
+            line = getattr(self.macro, "_status_line", None)
+            if line is not None and line != getattr(self, "_last_status_line", None):
+                self._last_status_line = line
+                self.status_text.configure(text=line)
+        except Exception:
+            pass
 
     def _has_open_modal(self):
         if getattr(self, "allow_quit_on_startup_perms", False):

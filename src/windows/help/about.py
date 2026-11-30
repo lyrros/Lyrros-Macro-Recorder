@@ -3,9 +3,16 @@ from tkinter.ttk import Button, Frame, Label
 from webbrowser import open as OpenUrl
 from windows.popup import Popup
 
-FORK_VERSION = "v1.0.9 (Beta)"
+FORK_VERSION = "v1.1.0 (Beta)"
 
 CHANGELOG_TEXT = (
+    'v1.1.0 (Beta)\n'
+    '\u2022 Playback bug: For some reason earlier, an oversight by me sorry guys, the playback was clunky and slow. With this fix it should run much more smoothly now, let me know if it doesn\'t as this is just a test for now\n'
+    '\u2022 Add Step rework: you can now choose exactly which step you want your custom step to go to (ex: 97), the custom position now also can track your mouse to make finding a position easier (Enter/Return saves it, Escape cancels).\n'
+    '\u2022 Recording filters are on the main window now: Due to a few confused people, I moved the option to disable the macro picking up your mouse clicks and keyboard inputs to the main UI to avoid it being buried behind menus.\n'
+    '\u2022 Fixed the Settings toggles that crashed when changing Infinite or Loops, and stopped Clear from asking for confirmation twice\n'
+    '\u2022 Fixed the macOS notification script that failed with a -2741 AppleScript error every time the window minimized\n'
+    '\n'
     'v1.0.9 (Beta)\n'
     '• Added an icon to the Menu Bar (for the normal people who aren’t nerds like me, that means the bar on top where the Apple logo is)\n'
     '• Added a recording timer: This is in the same place that the new icon is, it shows your count in real time!\n'

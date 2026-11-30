@@ -34,7 +34,7 @@ class Repeat(Popup):
 
         buttonArea = Frame(self)
         Button(buttonArea, text=main_app.text_content["global"]["confirm_button"],
-               command=lambda: self.setNewRepeat(int(repeatTimes.get()), main_app)).pack(side=LEFT, padx=5)
+               command=lambda: self.setNewRepeat(repeatTimes.get(), main_app)).pack(side=LEFT, padx=5)
         Button(buttonArea, text=main_app.text_content["global"]["cancel_button"],
                command=self.destroy).pack(side=LEFT, padx=5)
         buttonArea.pack(pady=10)
@@ -43,6 +43,11 @@ class Repeat(Popup):
         main_app.prevent_record = False
 
     def setNewRepeat(self, newValue, main_app):
+        try:
+            newValue = int(str(newValue).strip())
+        except (TypeError, ValueError):
+            messagebox.showerror(main_app.text_content["global"]["error"], "Enter a whole number of loops.")
+            return
         if newValue <= 0 and not self.repeat_infinitely.get():
             messagebox.showerror(main_app.text_content["global"]["error"], main_app.text_content["options_menu"]["playback_menu"]["repeat_settings"]["error_new_value"])
         else:

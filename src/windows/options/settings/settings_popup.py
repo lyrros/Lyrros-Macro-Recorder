@@ -22,9 +22,8 @@ class SettingsPopup(Popup):
         body.pack(fill="x", padx=24)
 
         Label(body, text="Recording Filters", font=("Helvetica Neue", 12, "bold"), foreground="#40C4FF").pack(anchor="w", pady=(2, 4))
-        self._add_chk(body, "Record Mouse Movement", menu.mouseMove, lambda: settings.change_settings("Recordings", "Mouse_Move"))
-        self._add_chk(body, "Record Mouse Clicks", menu.mouseClick, lambda: settings.change_settings("Recordings", "Mouse_Click"))
-        self._add_chk(body, "Record Keyboard Input", menu.keyboardInput, lambda: settings.change_settings("Recordings", "Keyboard"))
+        Label(body, text="Mouse moves, clicks and keyboard are toggled on the main window, under the Record button.",
+              font=("Helvetica Neue", 10), foreground="#9e9e9e", wraplength=420, justify="left").pack(anchor="w", pady=(0, 4))
         self._add_chk(body, "Show Events on Status Bar", menu.showEventsOnStatusBar, lambda: settings.change_settings("Recordings", "Show_Events_On_Status_Bar"))
 
         Label(body, text="Behavior & Saving", font=("Helvetica Neue", 12, "bold"), foreground="#40C4FF").pack(anchor="w", pady=(10, 4))

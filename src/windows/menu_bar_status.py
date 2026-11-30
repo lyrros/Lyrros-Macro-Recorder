@@ -315,7 +315,8 @@ class MenuBarStatus:
         if text == self._last:
             return
         self._last = text
-        _log("title=%r recording=%s playing=%s" % (text, recording, playing))
+        # No per-second file logging here: this runs on the UI thread that
+        # playback and recording have to queue behind.
         try:
             button = self.item.button()
             if not text:
@@ -343,7 +344,6 @@ class MenuBarStatus:
                     self.item.setLength_(NSVariableStatusItemLength)
             except Exception as length_exc:
                 _log("setLength failed: %r" % (length_exc,))
-            _log("drew title=%r length=%s" % (title, self.item.length()))
         except Exception as exc:
             _log("setTitle failed: %r" % (exc,))
             try:

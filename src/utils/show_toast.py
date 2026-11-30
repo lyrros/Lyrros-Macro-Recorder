@@ -27,4 +27,14 @@ def show_notification_minim(main_app):
     elif "linux" in platform.lower():
         system(f"""notify-send -u normal "Lyrro's Macro Recorder" "{main_app.text_content["options_menu"]["settings_menu"]["minimization_toast"]}" """)
     elif "darwin" in platform.lower():
-        system(f"""osascript -e 'display notification "{main_app.text_content["options_menu"]["settings_menu"]["minimization_toast"]}" with title "Lyrro's Macro Recorder"'""")
+        # Passed as an AppleScript argument instead of through the shell: the
+        # apostrophe in the app name used to end the shell quote, so osascript
+        # failed with error -2741 on every minimized record/playback.
+        import subprocess
+        message = str(main_app.text_content["options_menu"]["settings_menu"]["minimization_toast"])
+        message = message.replace("\\", "/").replace('"', "'")
+        script = 'display notification "%s" with title "Lyrro\u2019s Macro Recorder"' % message
+        try:
+            subprocess.run(["osascript", "-e", script], check=False, capture_output=True, timeout=5)
+        except Exception:
+            pass

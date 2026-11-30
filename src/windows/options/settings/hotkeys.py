@@ -42,10 +42,8 @@ class Hotkeys(Popup):
         Button(self, text="Done", width=11, command=self.destroy).pack(pady=(16, 14))
         self.wait_window()
         main_app.prevent_record = False
-        if hasattr(main_app, "hk_lbl"):
-            h = main_app.settings.settings_dict["Hotkeys"]
-            fmt = lambda a: "+".join(x.replace("<63>", "Fn").replace("<179>", "Fn").replace("Key.", "").upper() for x in a) if a else "None"
-            main_app.hk_lbl.config(text=f"Start Rec: {fmt(h['Record_Start'])}  |  Stop Rec: {fmt(h['Record_Stop'])}  |  Play: {fmt(h['Playback_Start'])}  |  Stop: {fmt(h['Playback_Stop'])}")
+        if hasattr(main_app, "update_hotkey_map"):
+            main_app.update_hotkey_map()
 
     def _clear(self, mgr, kname, lbl):
         mgr.clear_hot_key(kname, lbl)
