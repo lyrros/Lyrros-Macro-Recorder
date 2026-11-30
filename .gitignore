@@ -20,3 +20,4 @@ src/*.egg-info
 *.AppDir
 PyMacroRecord-*-*.AppImage*backup*/
 backup*/
+!docs/screenshots/*.png
