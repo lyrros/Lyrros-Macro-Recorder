@@ -7,7 +7,7 @@ keyboard and mouse actions.
 · [Tutorial](TUTORIAL.md)
 · [Report a bug](https://github.com/lyrros/Lyrros-Macro-Recorder/issues)
 
-<img width="1396" height="1033" alt="Lyrro's Macro Recorder main window" src="https://github.com/user-attachments/assets/cced309b-6a61-4d4b-8dd1-c91ee97068d4" />
+<img width="1397" height="1035" alt="Lyrro's Macro Recorder main window (v1.1.0)" src="docs/screenshots/main-window-v1.1.0.png" />
 
 ## Features
 
