@@ -1,9 +1,13 @@
+import ctypes
+import os
+import sys
+
 from utils.key_names import FN_KEY_CODES, format_key_name as _fmt_key
 
 from datetime import datetime
 from sys import platform
 from threading import Event, Thread
-from time import time
+from time import perf_counter, time
 from tkinter import DISABLED, NORMAL, messagebox
 
 from pynput import keyboard, mouse
@@ -12,10 +16,57 @@ from pynput.mouse import Button
 
 from utils.get_key_pressed import getKeyPressed, normalize_key, resolve_key_for_playback
 from utils.keys import vk_nb
-from utils.macos_keyboard_compat import prepare_pynput_keyboard_listener
+from utils.macos_keyboard_compat import (
+    event_timestamp,
+    prepare_pynput_event_source,
+    prepare_pynput_event_timestamps,
+    prepare_pynput_keyboard_listener,
+)
 from utils.record_file_management import RecordFileManagement
 from utils.show_toast import show_notification_minim
 from utils.warning_pop_up_save import confirm_save
+
+
+# Optional debug output: every recorded or replayed event appends one line
+# showing the timing it got. Off unless LMR_TIMING_LOG names a file -- or the
+# running bundle is the TEST build, which always logs so that a diagnostic run
+# cannot silently lose its data by being launched the wrong way.
+_TIMING_LOG_PATH = os.environ.get("LMR_TIMING_LOG")
+if _TIMING_LOG_PATH is None and "Macro Recorder TEST" in sys.executable:
+    _TIMING_LOG_PATH = os.path.expanduser("~/Desktop/lmr-timing.log")
+
+_timing_handle = None
+
+
+def _timing_log(line):
+    global _timing_handle
+    if not _TIMING_LOG_PATH:
+        return
+    try:
+        # One open handle rather than open/close per line: this runs inside the
+        # playback loop, where a file open per event would add jitter to the
+        # very timing it is measuring.
+        if _timing_handle is None:
+            _timing_handle = open(_TIMING_LOG_PATH, "a", encoding="utf-8")
+        _timing_handle.write(line + "\n")
+        _timing_handle.flush()
+    except OSError:
+        pass
+
+
+def _raise_thread_priority():
+    """Ask macOS to schedule this playback thread at user-interactive QoS.
+
+    A game saturating the CPU otherwise leaves the posting thread waiting
+    behind render work, which stretches every scheduled gap.
+    """
+    try:
+        # QOS_CLASS_USER_INTERACTIVE
+        ctypes.CDLL(None).pthread_set_qos_class_self_np(
+            ctypes.c_int(0x21), ctypes.c_int(0)
+        )
+    except Exception:
+        pass
 
 
 class Macro:
@@ -24,6 +75,8 @@ class Macro:
     def __init__(self, main_app):
         self.showEventsOnStatusBar = None
         prepare_pynput_keyboard_listener()
+        prepare_pynput_event_timestamps()
+        prepare_pynput_event_source()
         self.mouseControl = mouse.Controller()
         self.keyboardControl = keyboard.Controller()
         self.record = False
@@ -40,7 +93,11 @@ class Macro:
         self.keyboardBeingListened = None
         self.keyboard_listener = None
         self.mouse_listener = None
-        self.time = time()
+        # Last event seen on each clock: macOS' own event timestamps, and the
+        # moment pynput ran our handler. Deltas are only ever computed within
+        # one of them.
+        self._last_stamp = None
+        self._last_callback = perf_counter()
         self.record_started_at = None
         self.event_delta_time=0
         # Written by the listener/playback threads, applied to the status
@@ -86,11 +143,16 @@ class Macro:
             return
         self.macro_events = {"events": []}
         self.record = True
-        self.time = time()
-        # self.time is advanced by every recorded event, so the elapsed-time
-        # display needs its own start stamp.
-        self.record_started_at = self.time
+        self._last_stamp = None
+        self._last_callback = perf_counter()
+        # The record stamps are advanced by every event, so the elapsed-time
+        # display needs its own start stamp (wall clock, for the menu bar timer).
+        self.record_started_at = time()
         self.event_delta_time=0
+        if _TIMING_LOG_PATH:
+            _timing_log(
+                f"# record start {datetime.now().isoformat(timespec='seconds')}"
+            )
         userSettings = self.user_settings.settings_dict
         self.showEventsOnStatusBar = userSettings["Recordings"]["Show_Events_On_Status_Bar"]
         if (
@@ -155,6 +217,8 @@ class Macro:
         userSettings = self.user_settings.settings_dict
         self.record = False
         self.counting_down = False
+        if _TIMING_LOG_PATH:
+            self.__write_timing_summary()
         self.record_started_at = None
         if self.mouseBeingListened:
             self.mouse_listener.stop()
@@ -314,6 +378,7 @@ class Macro:
 
     def __play_events(self):
         global keyToPress
+        _raise_thread_priority()
         userSettings = self.user_settings.settings_dict
         click_func = {
             "leftClickEvent": Button.left,
@@ -344,7 +409,17 @@ class Macro:
         now = time()
 
         while self.playback and (is_infinite or repeat_count < repeat_times):
-            next_at = time()
+            # perf_counter never steps backwards, so a clock correction cannot
+            # shift the rest of the schedule.
+            next_at = perf_counter()
+            playback_start = next_at
+            post_count = 0
+            late_total = 0.0
+            late_worst = 0.0
+            if _TIMING_LOG_PATH:
+                _timing_log(
+                    f"# playback start events={len(self.macro_events['events'])}"
+                )
             for events in range(len(self.macro_events["events"])):
                 if not self.playback:
                     self.unPressEverything(keyToUnpress)
@@ -364,14 +439,26 @@ class Macro:
                 # piled up into visible stutter. Adding the delta to a
                 # running target clock keeps the pace of the recording.
                 next_at += timeSleep
-                remaining = next_at - time()
-                if remaining > 0:
-                    if self._playback_cancel.wait(remaining) or not self.playback:
-                        self.unPressEverything(keyToUnpress)
-                        return
-                elif not self.playback:
+                if not self.__wait_until(next_at):
                     self.unPressEverything(keyToUnpress)
                     return
+                if _TIMING_LOG_PATH:
+                    late = perf_counter() - next_at
+                    post_count += 1
+                    late_total += late
+                    if late > late_worst:
+                        late_worst = late
+                    logged = self.macro_events["events"][events]
+                    label = str(logged.get("type", "?"))
+                    if "key" in logged:
+                        label += f" {logged['key']}"
+                    if "pressed" in logged:
+                        label += f" pressed={logged['pressed']}"
+                    _timing_log(
+                        f"play {events + 1:5d}"
+                        f"  due={(next_at - playback_start) * 1000:9.2f}ms"
+                        f"  late={late * 1000:8.2f}ms  {label}"
+                    )
                 event_type = self.macro_events["events"][events]["type"]
 
                 if event_type == "cursorMove":  # Cursor Move
@@ -417,6 +504,14 @@ class Macro:
                                                  f"An unexpected error occurred\n{e}")
                             self.stop_playback()
 
+            if _TIMING_LOG_PATH and post_count:
+                _timing_log(
+                    f"# playback done events={post_count}"
+                    f" span={(perf_counter() - playback_start) * 1000:.1f}ms"
+                    f" mean_late={late_total / post_count * 1000:.2f}ms"
+                    f" worst_late={late_worst * 1000:.2f}ms"
+                )
+
             repeat_count += 1
 
             if userSettings["Playback"]["Repeat"]["Delay"] > 0:
@@ -430,6 +525,24 @@ class Macro:
             self.stop_playback()
             if userSettings["Minimization"]["When_Playing"]:
                 self.main_app.deiconify()
+
+    def __wait_until(self, deadline):
+        """Wait for a perf_counter deadline; False if playback was stopped.
+
+        ``Event.wait`` is only accurate to a millisecond or two, so the last
+        stretch is spent spinning: otherwise an 8 ms gap routinely lands a
+        scheduler tick late.
+        """
+        if self._playback_cancel.is_set() or not self.playback:
+            return False
+        remaining = deadline - perf_counter()
+        if remaining > 0.0015:
+            if self._playback_cancel.wait(remaining - 0.001):
+                return False
+        while perf_counter() < deadline:
+            if self._playback_cancel.is_set() or not self.playback:
+                return False
+        return True
 
     def unPressEverything(self, keyToUnpress):
         for key in keyToUnpress:
@@ -468,14 +581,70 @@ class Macro:
     def __record_event(self,e):
         e['timestamp'] = self.event_delta_time
         self.macro_events["events"].append(e)
+        if _TIMING_LOG_PATH:
+            self.__write_timing_line(e)
 
-    def __get_event_delta_time(self):
-        timenow=time()
-        self.event_delta_time = timenow - self.time
-        self.time=timenow
+    def __write_timing_line(self, event):
+        stamped, now_callback, previous_callback = getattr(
+            self, "_timing_sample", (None, None, None)
+        )
+        callback_delta = 0.0
+        if now_callback is not None and previous_callback is not None:
+            callback_delta = max(0.0, now_callback - previous_callback)
+        label = event.get("type", "?")
+        for field in ("key", "x", "y", "pressed", "dx", "dy"):
+            if field in event:
+                label += f" {field}={event[field]}"
+        _timing_log(
+            f"{len(self.macro_events['events']):5d}"
+            f"  saved={event['timestamp'] * 1000:9.2f}ms"
+            f"  callback_clock={callback_delta * 1000:9.2f}ms"
+            f"  source={'stamp' if stamped is not None else 'callback'}"
+            f"  {label}"
+        )
+
+    def __write_timing_summary(self):
+        events = self.macro_events.get("events", [])
+        saved = sum(event.get("timestamp", 0.0) for event in events)
+        wall = time() - (self.record_started_at or time())
+        _timing_log(
+            f"# TOTAL events={len(events)} saved={saved:.3f}s wall={wall:.3f}s"
+        )
+
+    def __get_event_delta_time(self, listener=None):
+        """Stamp the event with the delay since the previous one.
+
+        On macOS the listener reports when the WindowServer received the event,
+        so the delta measures what the user actually did rather than how long
+        this callback waited to be scheduled on the event-tap thread.
+        """
+        stamped = event_timestamp(listener)
+        now_callback = perf_counter()
+        previous_callback = self._last_callback
+        previous_stamp = self._last_stamp
+        self._last_callback = now_callback
+
+        if stamped is not None:
+            self._last_stamp = stamped
+            if previous_stamp is not None:
+                delta = stamped - previous_stamp
+            else:
+                # First OS-stamped event since the recording (re)started: the
+                # lead-in from pressing Record lives on the callback clock.
+                delta = now_callback - previous_callback
+        else:
+            # No usable timestamp for this event: fall back to the callback
+            # clock for this delta only, and let the next stamped event start
+            # a fresh reference instead of spanning back over it.
+            self._last_stamp = None
+            delta = now_callback - previous_callback
+
+        self.event_delta_time = max(0.0, delta)
+        if _TIMING_LOG_PATH:
+            self._timing_sample = (stamped, now_callback, previous_callback)
 
     def __on_move(self, x, y):
-        self.__get_event_delta_time()
+        self.__get_event_delta_time(self.mouse_listener)
         self.__record_event(
             {"type": "cursorMove", "x": x, "y": y}
         )
@@ -483,7 +652,7 @@ class Macro:
             self._status_line = f"cursorMove {int(x)} {int(y)}"
 
     def __on_click(self, x, y, button, pressed):
-        self.__get_event_delta_time()
+        self.__get_event_delta_time(self.mouse_listener)
         button_event = "unknownButtonClickEvent"
         if button == Button.left:
             button_event = "leftClickEvent"
@@ -503,7 +672,7 @@ class Macro:
             self._status_line = f"{button_event} {int(x)} {int(y)} {pressed}"
 
     def __on_scroll(self, x, y, dx, dy):
-        self.__get_event_delta_time()
+        self.__get_event_delta_time(self.mouse_listener)
         self.__record_event(
             {"type": "scrollEvent", "dx": dx, "dy": dy}
         )
@@ -530,7 +699,7 @@ class Macro:
         return False
 
     def __on_press(self, key):
-        self.__get_event_delta_time()
+        self.__get_event_delta_time(self.keyboard_listener)
         keyPressed = getKeyPressed(self.keyboard_listener, key)
         if self._is_hotkey_key(keyPressed):
             return
@@ -546,7 +715,7 @@ class Macro:
             self._status_line = f"Key: {_fmt_key(keyPressed)} pressed"
 
     def __on_release(self, key):
-        self.__get_event_delta_time()
+        self.__get_event_delta_time(self.keyboard_listener)
         keyPressed = getKeyPressed(self.keyboard_listener, key)
         if self._is_hotkey_key(keyPressed):
             return
