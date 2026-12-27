@@ -22,6 +22,7 @@ from utils.macos_keyboard_compat import (
     prepare_pynput_event_timestamps,
     prepare_pynput_keyboard_listener,
 )
+from utils.macos_native_playback import make_mac_mouse_playback
 from utils.record_file_management import RecordFileManagement
 from utils.show_toast import show_notification_minim
 from utils.warning_pop_up_save import confirm_save
@@ -83,6 +84,7 @@ class Macro:
         self.counting_down = False
         self.playback = False
         self._playback_cancel = Event()
+        self._mac_mouse = None
         self.macro_events = {}
         self.main_app = main_app
         self.user_settings = self.main_app.settings
@@ -386,6 +388,10 @@ class Macro:
             "middleClickEvent": Button.middle,
         }
         keyToUnpress = []
+        # On macOS the mouse events are built here instead of by pynput, so
+        # they carry the deltas, click counts and scroll lines real input has.
+        mac_mouse = make_mac_mouse_playback()
+        self._mac_mouse = mac_mouse
 
         is_infinite = userSettings["Playback"]["Repeat"].get("Infinite", False)
 
@@ -459,29 +465,34 @@ class Macro:
                         f"  due={(next_at - playback_start) * 1000:9.2f}ms"
                         f"  late={late * 1000:8.2f}ms  {label}"
                     )
-                event_type = self.macro_events["events"][events]["type"]
+                current = self.macro_events["events"][events]
+                event_type = current["type"]
 
                 if event_type == "cursorMove":  # Cursor Move
-                    self.mouseControl.position = (
-                        self.macro_events["events"][events]["x"],
-                        self.macro_events["events"][events]["y"],
-                    )
+                    if mac_mouse is not None:
+                        mac_mouse.move(current["x"], current["y"])
+                    else:
+                        self.mouseControl.position = (current["x"], current["y"])
 
                 elif event_type in click_func:  # Mouse Click
-                    self.mouseControl.position = (
-                        self.macro_events["events"][events]["x"],
-                        self.macro_events["events"][events]["y"],
-                    )
-                    if self.macro_events["events"][events]["pressed"]:
-                        self.mouseControl.press(click_func[event_type])
+                    x, y = current["x"], current["y"]
+                    if mac_mouse is not None:
+                        if current["pressed"]:
+                            mac_mouse.press(event_type, x, y)
+                        else:
+                            mac_mouse.release(event_type, x, y)
                     else:
-                        self.mouseControl.release(click_func[event_type])
+                        self.mouseControl.position = (x, y)
+                        if current["pressed"]:
+                            self.mouseControl.press(click_func[event_type])
+                        else:
+                            self.mouseControl.release(click_func[event_type])
 
                 elif event_type == "scrollEvent":
-                    self.mouseControl.scroll(
-                        self.macro_events["events"][events]["dx"],
-                        self.macro_events["events"][events]["dy"],
-                    )
+                    if mac_mouse is not None:
+                        mac_mouse.scroll(current["dx"], current["dy"])
+                    else:
+                        self.mouseControl.scroll(current["dx"], current["dy"])
 
                 elif event_type == "keyboardEvent":  # Keyboard Press,Release
                     if self.macro_events["events"][events]["key"] is not None:
@@ -547,6 +558,9 @@ class Macro:
     def unPressEverything(self, keyToUnpress):
         for key in keyToUnpress:
             self.keyboardControl.release(key)
+        if getattr(self, "_mac_mouse", None) is not None:
+            self._mac_mouse.release_all()
+            return
         self.mouseControl.release(Button.left)
         self.mouseControl.release(Button.right)
         self.mouseControl.release(Button.middle)
@@ -644,6 +658,8 @@ class Macro:
             self._timing_sample = (stamped, now_callback, previous_callback)
 
     def __on_move(self, x, y):
+        if not self.record:
+            return
         self.__get_event_delta_time(self.mouse_listener)
         self.__record_event(
             {"type": "cursorMove", "x": x, "y": y}
@@ -652,6 +668,8 @@ class Macro:
             self._status_line = f"cursorMove {int(x)} {int(y)}"
 
     def __on_click(self, x, y, button, pressed):
+        if not self.record:
+            return
         self.__get_event_delta_time(self.mouse_listener)
         button_event = "unknownButtonClickEvent"
         if button == Button.left:
@@ -672,6 +690,8 @@ class Macro:
             self._status_line = f"{button_event} {int(x)} {int(y)} {pressed}"
 
     def __on_scroll(self, x, y, dx, dy):
+        if not self.record:
+            return
         self.__get_event_delta_time(self.mouse_listener)
         self.__record_event(
             {"type": "scrollEvent", "dx": dx, "dy": dy}
@@ -699,6 +719,8 @@ class Macro:
         return False
 
     def __on_press(self, key):
+        if not self.record:
+            return
         self.__get_event_delta_time(self.keyboard_listener)
         keyPressed = getKeyPressed(self.keyboard_listener, key)
         if self._is_hotkey_key(keyPressed):
@@ -715,6 +737,8 @@ class Macro:
             self._status_line = f"Key: {_fmt_key(keyPressed)} pressed"
 
     def __on_release(self, key):
+        if not self.record:
+            return
         self.__get_event_delta_time(self.keyboard_listener)
         keyPressed = getKeyPressed(self.keyboard_listener, key)
         if self._is_hotkey_key(keyPressed):

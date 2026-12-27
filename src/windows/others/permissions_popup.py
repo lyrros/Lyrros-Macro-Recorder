@@ -7,7 +7,7 @@ from tkinter import messagebox
 from tkinter.ttk import Button, Checkbutton, Frame, Label
 from windows.popup import Popup
 
-APP_VERSION = "v1.1.0"
+APP_VERSION = "v1.1.1"
 
 
 def close_system_settings():

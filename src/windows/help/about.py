@@ -3,9 +3,13 @@ from tkinter.ttk import Button, Frame, Label
 from webbrowser import open as OpenUrl
 from windows.popup import Popup
 
-FORK_VERSION = "v1.1.0 (Beta)"
+FORK_VERSION = "v1.1.1 (Beta)"
 
 CHANGELOG_TEXT = (
+    'v1.1.1 (Beta)\n'
+    '\u2022 Mouse playback now sends the same event fields real mouse input has: movement deltas, click counts, drag events while a button is held, and scroll in the recorded amount. Games read these fields, so movement, clicks and scrolling should land the way you recorded them\n'
+    '\u2022 The app no longer runs the recording code on every key and click you make when it is not recording, which keeps it light in the background\n'
+    '\n'
     'v1.1.0 (Beta)\n'
     '\u2022 Playback bug: For some reason earlier, an oversight by me sorry guys, the playback was clunky and slow. With this fix it should run much more smoothly now, let me know if it doesn\'t as this is just a test for now\n'
     '\u2022 Add Step rework: you can now choose exactly which step you want your custom step to go to (ex: 97), the custom position now also can track your mouse to make finding a position easier (Enter/Return saves it, Escape cancels).\n'
